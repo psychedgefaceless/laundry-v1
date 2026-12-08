@@ -95,6 +95,24 @@ create policy "Service role upload clothes photos"
   on storage.objects for insert
   with check (bucket_id = 'clothes-photos');
 
+-- Login rate limiting. One row per IP, only the server (service role)
+-- touches it. 5 wrong passwords lock the IP for 15 minutes.
+create table if not exists public.login_attempts (
+  ip text primary key,
+  attempts integer not null default 0,
+  first_attempt_at timestamptz not null default now(),
+  locked_until timestamptz
+);
+
+-- Grants. Tables created in the SQL Editor do NOT get these by default,
+-- so without them the app sees empty tables even with RLS policies in
+-- place. The service role key bypasses RLS but still needs the grant.
+grant select on public.price_list, public.orders, public.order_items,
+  public.customers to anon;
+grant all on public.price_list, public.orders, public.order_items,
+  public.customers to service_role;
+grant all on public.login_attempts to service_role;
+
 -- Seed price list. PLACEHOLDER prices, edit them in the Prices page.
 insert into public.price_list (category, price_ngn) values
   ('Shirt', 500),

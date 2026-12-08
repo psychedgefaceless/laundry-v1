@@ -11,6 +11,9 @@ Simple laundry orders for a small shop in Nigeria. Nothing fancy.
   with photos, piece count, total in naira, and status. The customer opens
   it by scanning the QR code.
 - Prices page: edit the price per piece for each category.
+- Login: the dashboard (Orders, New customer, Prices) is behind one shop
+  password at /login. Sessions last 7 days. After 5 wrong tries, that
+  address is locked out for 15 minutes. The customer page stays public.
 
 No payment yet. The customer page has a "Payment coming soon" note and a
 marked hook in `app/order/[id]/page.tsx` where Paystack will go later.
@@ -62,8 +65,22 @@ Open http://localhost:3000.
 | `SUPABASE_SERVICE_ROLE_KEY` | Supabase, Settings, API, service role key, secret |
 | `NEXT_PUBLIC_APP_URL` | Public URL of this app, no trailing slash. Local: http://localhost:3000 |
 | `TELEGRAM_BOT_TOKEN` | BotFather token. Empty is fine, the bot just stays off |
+| `ADMIN_PASSWORD_HASH` | SHA-256 hex of the shop password. Without it, login is disabled |
+| `ADMIN_SESSION_SECRET` | Long random string that signs login sessions. Without it, login is disabled |
 
 Never commit `.env.local`. Never put real keys in git, chat or screenshots.
+
+## Login and rate limiting
+
+The dashboard is behind one shop password. Set `ADMIN_PASSWORD_HASH` to
+the SHA-256 hex of the password and `ADMIN_SESSION_SECRET` to a long
+random string. A successful login sets a signed, httpOnly session cookie
+that lasts 7 days. The customer page from the QR code stays public.
+
+Rate limiting lives in Supabase table `login_attempts`, so it holds across
+server instances: 5 wrong passwords lock that address out for 15 minutes,
+and a successful login clears the record. The lockout is per address, so
+one person guessing cannot lock out the shop owner on another connection.
 
 ## Prices
 

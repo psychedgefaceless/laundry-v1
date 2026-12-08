@@ -1,6 +1,9 @@
 import type { Metadata } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
+import { redirect } from "next/navigation";
+import { cookies } from "next/headers";
+import { SESSION_COOKIE, isLoggedIn } from "@/lib/auth";
 import "./globals.css";
 
 const geistSans = Geist({
@@ -18,7 +21,16 @@ export const metadata: Metadata = {
   description: "Simple laundry orders: customers, clothes, photos and totals.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const loggedIn = await isLoggedIn();
+
+  async function logout() {
+    "use server";
+    const store = await cookies();
+    store.delete(SESSION_COOKIE);
+    redirect("/login");
+  }
+
   return (
     <html
       lang="en"
@@ -30,7 +42,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
             <Link href="/" className="text-lg font-bold">
               Laundry V1
             </Link>
-            <nav className="flex gap-1 text-sm">
+            <nav className="flex items-center gap-1 text-sm">
               <Link href="/" className="px-3 py-2 rounded hover:bg-zinc-100">
                 Orders
               </Link>
@@ -40,6 +52,16 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
               <Link href="/prices" className="px-3 py-2 rounded hover:bg-zinc-100">
                 Prices
               </Link>
+              {loggedIn && (
+                <form action={logout}>
+                  <button
+                    type="submit"
+                    className="px-3 py-2 rounded text-zinc-500 hover:bg-zinc-100"
+                  >
+                    Log out
+                  </button>
+                </form>
+              )}
             </nav>
           </div>
         </header>
