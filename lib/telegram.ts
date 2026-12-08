@@ -124,18 +124,29 @@ async function sendInvoice(ctx: Context, orderId: string): Promise<void> {
   ].join("\n");
   await ctx.reply(invoice);
   // Send the page link before the photo, so the customer can always reach
-  // the QR code even if the photo upload to Telegram fails or hangs.
+  // the QR code even if the photo send fails.
   await ctx.reply(`Customer page: ${url}`);
   const qr = await qrPngBuffer(url);
+  // Uploading photo bytes from Vercel to Telegram hangs: the multipart
+  // upload stalls and Telegram drops the connection. Send the photo by
+  // public URL instead, so Telegram's servers fetch it from Supabase
+  // Storage. Clothes-photo uploads to that bucket already work.
+  const qrUrl = await uploadPhoto(`qr-${orderId}.png`, qr, "image/png");
+  if (!qrUrl) {
+    await ctx.reply(
+      "The QR photo did not send, open the customer page link above to see it."
+    );
+    return;
+  }
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       await withTimeout(
         ctx.replyWithPhoto(
-          { source: qr },
+          { url: qrUrl },
           { caption: `Scan this QR code to see the clothes and the total.\n${url}` }
         ),
         20_000,
-        "QR photo upload"
+        "QR photo send"
       );
       return;
     } catch (err) {

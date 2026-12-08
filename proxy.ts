@@ -52,6 +52,17 @@ async function verifySession(value: string | undefined): Promise<boolean> {
 
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // The customer page is public and must not look like the dashboard:
+  // flag it so the layout hides the admin header and footer.
+  if (pathname.startsWith("/order/")) {
+    const requestHeaders = new Headers(request.headers);
+    requestHeaders.set("x-customer-page", "1");
+    return NextResponse.next({
+      request: { headers: requestHeaders },
+    });
+  }
+
   const loggedIn = await verifySession(request.cookies.get(SESSION_COOKIE)?.value);
   if (!loggedIn) {
     if (pathname.startsWith("/api/")) {
@@ -65,5 +76,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/", "/new", "/prices", "/api/orders/:path*", "/api/prices/:path*"],
+  matcher: ["/", "/new", "/prices", "/order/:path*", "/api/orders/:path*", "/api/prices/:path*"],
 };

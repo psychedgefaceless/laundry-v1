@@ -1,4 +1,3 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getOrderById, isSupabaseConfigured } from "@/lib/supabase";
 import { formatNGN, publicOrderUrl } from "@/lib/format";
@@ -33,9 +32,6 @@ export default async function OrderPage({
 
   return (
     <div>
-      <Link href="/" className="text-sm text-zinc-600 underline">
-        Back to orders
-      </Link>
       <h1 className="mt-3 text-2xl font-bold">Your laundry order</h1>
       <div className="mt-4 rounded border border-zinc-200 bg-white p-4">
         <p className="font-semibold">{order.customer?.name ?? "Customer"}</p>
