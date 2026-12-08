@@ -99,8 +99,9 @@ async function priceListText(): Promise<string> {
 
 async function sendInvoice(ctx: Context, orderId: string): Promise<void> {
   const order = await getOrderById(orderId);
+  const url = publicOrderUrl(orderId);
   if (!order || !order.customer) {
-    await ctx.reply(`Order saved, but I could not load the invoice. Open it here: ${publicOrderUrl(orderId)}`);
+    await ctx.reply(`Order saved, but I could not load the invoice. Open it here: ${url}`);
     return;
   }
   const lines = order.items
@@ -121,14 +122,54 @@ async function sendInvoice(ctx: Context, orderId: string): Promise<void> {
     `Pieces: ${order.piece_count}`,
     `Status: ${order.status}`,
   ].join("\n");
-  const url = publicOrderUrl(orderId);
-  const qr = await qrPngBuffer(url);
   await ctx.reply(invoice);
-  await ctx.replyWithPhoto(
-    { source: qr },
-    { caption: `Scan this QR code to see the clothes and the total.\n${url}` }
-  );
+  // Send the page link before the photo, so the customer can always reach
+  // the QR code even if the photo upload to Telegram fails or hangs.
   await ctx.reply(`Customer page: ${url}`);
+  const qr = await qrPngBuffer(url);
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      await withTimeout(
+        ctx.replyWithPhoto(
+          { source: qr },
+          { caption: `Scan this QR code to see the clothes and the total.\n${url}` }
+        ),
+        20_000,
+        "QR photo upload"
+      );
+      return;
+    } catch (err) {
+      console.error(`Telegram QR photo attempt ${attempt} failed`, err);
+      if (attempt === 2) {
+        await ctx.reply(
+          "The QR photo did not send, open the customer page link above to see it."
+        );
+      }
+    }
+  }
+}
+
+/**
+ * Race a promise against a timeout so a hung network call cannot stall
+ * the whole webhook update. The timed-out call keeps running in the
+ * background, but the bot moves on to the fallback instead of waiting
+ * for Telegram's 60s webhook timeout.
+ */
+function withTimeout<T>(
+  promise: Promise<T>,
+  ms: number,
+  label: string
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error(`${label} timed out after ${ms}ms`)),
+      ms
+    );
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== undefined) clearTimeout(timer);
+  });
 }
 
 export function createBot(): Telegraf | null {
@@ -314,7 +355,14 @@ export function createBot(): Telegraf | null {
             return;
           }
           await ctx.reply("Order saved.");
-          await sendInvoice(ctx, result.orderId);
+          try {
+            await sendInvoice(ctx, result.orderId);
+          } catch (err) {
+            console.error("sendInvoice error", err);
+            await ctx.reply(
+              `The invoice did not send, but the order is saved. Open it here: ${publicOrderUrl(result.orderId)}`
+            );
+          }
           return;
         }
         if (text.toLowerCase() === "no") {
