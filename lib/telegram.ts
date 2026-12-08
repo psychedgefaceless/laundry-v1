@@ -173,11 +173,13 @@ async function sendInvoice(ctx: Context, orderId: string): Promise<void> {
   await ctx.reply(`Customer page: ${url}`);
   const qr = await qrPngBuffer(url);
   // Uploading photo bytes from Vercel to Telegram hangs: the multipart
-  // upload stalls and Telegram drops the connection. Send the photo by
-  // public URL instead, so Telegram's servers fetch it from Supabase
-  // Storage. Clothes-photo uploads to that bucket already work.
-  // The QR code must stay byte-for-byte (sharp edges scan reliably), so
-  // it skips the photo compression in uploadPhoto.
+  // upload stalls and Telegram drops the connection. The photo must
+  // therefore reach Telegram as a plain URL string, which Telegram's
+  // servers fetch themselves. NOTE: do not pass { url: qrUrl } here.
+  // Telegraf treats an object with a url as an attachment: it downloads
+  // the image itself and re-uploads it as multipart, which is the exact
+  // upload that hangs from Vercel. A plain string is sent as a JSON
+  // field, like the text messages that always get through.
   const qrUrl = await uploadPhoto(`qr-${orderId}.png`, qr, "image/png", {
     compress: false,
   });
@@ -190,10 +192,9 @@ async function sendInvoice(ctx: Context, orderId: string): Promise<void> {
   for (let attempt = 1; attempt <= 2; attempt++) {
     try {
       await withTimeout(
-        ctx.replyWithPhoto(
-          { url: qrUrl },
-          { caption: `Scan this QR code to see the clothes and the total.\n${url}` }
-        ),
+        ctx.replyWithPhoto(qrUrl, {
+          caption: `Scan this QR code to see the clothes and the total.\n${url}`,
+        }),
         20_000,
         "QR photo send"
       );
