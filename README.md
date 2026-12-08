@@ -104,7 +104,9 @@ like `Shirt x2, Jeans x1`. Reply `YES` to confirm. The bot sends the
 invoice, a QR code image, and the customer page link.
 
 Other commands: `/start` for help, `/prices` to list current prices,
-`/cancel` to stop an order.
+`/cancel` to stop an order, `/returningcustomer` to add an order for
+an existing customer: type their name or customer ID, then photos and
+items as usual.
 
 Production, webhook mode:
 
@@ -121,6 +123,21 @@ curl "https://api.telegram.org/bot<TOKEN>/setWebhook?url=<APP_URL>/api/telegram"
 Note: the bot keeps each conversation in server memory. If the server
 restarts mid-order, that one order has to be started again with
 `/newcustomer`. That is fine for v1 with one admin.
+
+## Returning customers and photo compression
+
+Returning customers: the Telegram bot has /returningcustomer. Type the
+customer name or the 8-character customer ID printed on their order page
+and the bot finds them, then the new order links to that customer. The
+dashboard Customers page shows each customer with their order count,
+pieces, total spent and last order, and a detail page with their order
+history, so regulars can be spotted for a discount.
+
+Photos: every clothes photo is compressed before it is stored (at most
+1280 px on the longest side, JPEG quality 80). A 10 MB phone photo
+becomes roughly 150 KB with no visible difference. The QR code image
+is never compressed, so it stays sharp for scanning. If compression
+fails for any reason, the original photo is stored instead.
 
 ## Payment, later
 
@@ -152,6 +169,6 @@ scripts/telegram-polling.ts  Local dev bot, polling mode
 ## What v1 does not do
 
 No payment, no delivery, no SMS or WhatsApp notifications, no
-multi-branch, no login. Orders have a status (Received, Ready,
-Collected) in the database, but there is no status change button in
-the dashboard yet. That is the next small step after v1 works.
+multi-branch. The dashboard is guarded by one shop password with
+rate limiting (5 wrong tries, 15 minute lockout). Orders move
+Received to Ready to Collected from a button on each order card.

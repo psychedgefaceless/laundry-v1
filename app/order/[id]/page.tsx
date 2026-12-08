@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
 import { getOrderById, isSupabaseConfigured } from "@/lib/supabase";
-import { formatNGN, publicOrderUrl } from "@/lib/format";
+import { formatNGN, publicOrderUrl, shortCustomerId } from "@/lib/format";
 import { qrDataUrl } from "@/lib/qr";
 
 export const dynamic = "force-dynamic";
@@ -36,6 +36,12 @@ export default async function OrderPage({
       <div className="mt-4 rounded border border-zinc-200 bg-white p-4">
         <p className="font-semibold">{order.customer?.name ?? "Customer"}</p>
         <p className="text-sm text-zinc-600">{order.customer?.phone ?? ""}</p>
+        <p className="text-sm text-zinc-600">
+          Customer ID:{" "}
+          <span className="font-semibold">
+            {shortCustomerId(order.customer_id)}
+          </span>
+        </p>
         {order.customer?.email && (
           <p className="text-sm text-zinc-600">{order.customer.email}</p>
         )}

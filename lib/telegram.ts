@@ -1,8 +1,16 @@
 import { Telegraf, type Context } from "telegraf";
 import { message } from "telegraf/filters";
 import { createOrder, uploadPhoto } from "./orders";
-import { formatNGN, publicOrderUrl } from "./format";
-import { getOrderById, listPrices, type PriceItem } from "./supabase";
+import { formatNGN, publicOrderUrl, shortCustomerId } from "./format";
+import {
+  findCustomerByShortId,
+  findCustomersByName,
+  getOrderById,
+  listCustomers,
+  listPrices,
+  type Customer,
+  type PriceItem,
+} from "./supabase";
 import { qrPngBuffer } from "./qr";
 
 /**
@@ -10,6 +18,10 @@ import { qrPngBuffer } from "./qr";
  *
  * Flow: /newcustomer asks name, phone, email (or "skip"), photos,
  * then categories and quantities, then confirms and creates the order.
+ * /returningcustomer asks for the customer name or customer ID first,
+ * finds the existing customer, then collects photos and items the same
+ * way and links the new order to that customer, so their history and
+ * totals build up over time.
  * On completion it sends the invoice text, a QR code image, and the
  * public customer page link.
  *
@@ -19,15 +31,26 @@ import { qrPngBuffer } from "./qr";
  * returns null and the webhook route just logs a warning.
  */
 
-type Step = "name" | "phone" | "email" | "photos" | "items" | "confirm";
+type Step =
+  | "lookup"
+  | "pick"
+  | "name"
+  | "phone"
+  | "email"
+  | "photos"
+  | "items"
+  | "confirm";
 
 type BotState = {
   step: Step;
+  mode: "new" | "returning";
+  customerId: string | null;
   name: string;
   phone: string;
   email: string | null;
   photoUrls: string[];
   items: { category: string; quantity: number }[];
+  matches: Customer[];
 };
 
 const states = new Map<string, BotState>();
@@ -36,29 +59,51 @@ function chatKey(ctx: Context): string {
   return String(ctx.chat?.id ?? ctx.from?.id ?? "unknown");
 }
 
-function resetState(ctx: Context): BotState {
+function resetState(ctx: Context, mode: "new" | "returning"): BotState {
   const state: BotState = {
-    step: "name",
+    step: mode === "returning" ? "lookup" : "name",
+    mode,
+    customerId: null,
     name: "",
     phone: "",
     email: null,
     photoUrls: [],
     items: [],
+    matches: [],
   };
   states.set(chatKey(ctx), state);
   return state;
+}
+
+async function foundCustomerReply(
+  ctx: Context,
+  state: BotState,
+  customer: Customer
+): Promise<void> {
+  state.customerId = customer.id;
+  state.name = customer.name;
+  state.phone = customer.phone;
+  state.matches = [];
+  state.step = "photos";
+  await ctx.reply(
+    `Found: ${customer.name} (${customer.phone}). Now send photos of the clothes, one by one. When finished, type DONE.`
+  );
 }
 
 const HELP_TEXT = [
   "Laundry V1 bot.",
   "",
   "/newcustomer - add a new customer and order",
+  "/returningcustomer - add an order for a returning customer",
   "/prices - see the current price list",
   "/cancel - stop the current order",
   "",
   "How /newcustomer works: I ask for the name, phone and email,",
   "then photos of the clothes, then the categories and quantities,",
   "then I send the invoice and a QR code for the customer.",
+  "How /returningcustomer works: I ask for the customer name or",
+  "customer ID first, then the same photos and clothes, and the",
+  "new order links to that customer so their history builds up.",
 ].join("\n");
 
 function parseItems(
@@ -131,7 +176,11 @@ async function sendInvoice(ctx: Context, orderId: string): Promise<void> {
   // upload stalls and Telegram drops the connection. Send the photo by
   // public URL instead, so Telegram's servers fetch it from Supabase
   // Storage. Clothes-photo uploads to that bucket already work.
-  const qrUrl = await uploadPhoto(`qr-${orderId}.png`, qr, "image/png");
+  // The QR code must stay byte-for-byte (sharp edges scan reliably), so
+  // it skips the photo compression in uploadPhoto.
+  const qrUrl = await uploadPhoto(`qr-${orderId}.png`, qr, "image/png", {
+    compress: false,
+  });
   if (!qrUrl) {
     await ctx.reply(
       "The QR photo did not send, open the customer page link above to see it."
@@ -206,8 +255,15 @@ export function createBot(): Telegraf | null {
   });
 
   bot.command("newcustomer", async (ctx) => {
-    resetState(ctx);
+    resetState(ctx, "new");
     await ctx.reply("New customer. What is the customer name?");
+  });
+
+  bot.command("returningcustomer", async (ctx) => {
+    resetState(ctx, "returning");
+    await ctx.reply(
+      "Returning customer. Type the customer name or their customer ID (the 8-character code on their order page)."
+    );
   });
 
   bot.on(message("photo"), async (ctx) => {
@@ -259,6 +315,54 @@ export function createBot(): Telegraf | null {
     }
 
     switch (state.step) {
+      case "lookup": {
+        const customers = await listCustomers();
+        const byId = findCustomerByShortId(customers, text);
+        if (byId) {
+          await foundCustomerReply(ctx, state, byId);
+          return;
+        }
+        const matches = await findCustomersByName(text);
+        if (matches.length === 0) {
+          await ctx.reply(
+            "No customer found with that name or ID. Try again, or send /newcustomer to add them as a new customer."
+          );
+          return;
+        }
+        if (matches.length === 1) {
+          await foundCustomerReply(ctx, state, matches[0]);
+          return;
+        }
+        state.matches = matches;
+        state.step = "pick";
+        await ctx.reply(
+          [
+            "I found a few customers with that name. Reply with the number:",
+            ...matches.map(
+              (m, i) =>
+                `${i + 1}. ${m.name} (${m.phone}) ID ${shortCustomerId(m.id)}`
+            ),
+          ].join("\n")
+        );
+        return;
+      }
+      case "pick": {
+        const choice = parseInt(text, 10);
+        const picked =
+          !Number.isNaN(choice) &&
+          choice >= 1 &&
+          choice <= state.matches.length
+            ? state.matches[choice - 1]
+            : null;
+        if (!picked) {
+          await ctx.reply(
+            "Reply with the number from the list, or /cancel to stop."
+          );
+          return;
+        }
+        await foundCustomerReply(ctx, state, picked);
+        return;
+      }
       case "name": {
         if (!text) {
           await ctx.reply("Please send the customer name.");
@@ -359,6 +463,7 @@ export function createBot(): Telegraf | null {
             email: state.email,
             items: state.items,
             photoUrls: state.photoUrls,
+            customerId: state.customerId ?? undefined,
           });
           states.delete(key);
           if (!result.ok) {

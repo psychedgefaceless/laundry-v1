@@ -52,6 +52,12 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
                 <Link href="/" className="px-3 py-2 rounded hover:bg-zinc-100">
                   Orders
                 </Link>
+                <Link
+                  href="/customers"
+                  className="px-3 py-2 rounded hover:bg-zinc-100"
+                >
+                  Customers
+                </Link>
                 <Link href="/new" className="px-3 py-2 rounded hover:bg-zinc-100">
                   New customer
                 </Link>

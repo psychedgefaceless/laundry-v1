@@ -165,3 +165,120 @@ export async function getOrderById(
     piece_count: orderItems.reduce((sum, i) => sum + i.quantity, 0),
   };
 }
+
+/** All customers, newest first. Used for the Customers page and lookups. */
+export async function listCustomers(): Promise<Customer[]> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from("customers")
+    .select("*")
+    .order("created_at", { ascending: false });
+  if (error) {
+    console.error("listCustomers error", error.message);
+    return [];
+  }
+  return (data ?? []) as Customer[];
+}
+
+export async function getCustomerById(id: string): Promise<Customer | null> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from("customers")
+    .select("*")
+    .eq("id", id)
+    .single();
+  if (error || !data) return null;
+  return data as Customer;
+}
+
+/** Case-insensitive partial name search, newest first, at most 10. */
+export async function findCustomersByName(query: string): Promise<Customer[]> {
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return [];
+  const q = query.trim();
+  if (!q) return [];
+  const { data, error } = await supabase
+    .from("customers")
+    .select("*")
+    .ilike("name", `%${q}%`)
+    .order("created_at", { ascending: false })
+    .limit(10);
+  if (error) {
+    console.error("findCustomersByName error", error.message);
+    return [];
+  }
+  return (data ?? []) as Customer[];
+}
+
+/**
+ * Match a short customer ID: the first characters of the customer UUID,
+ * as printed on the customer order page. Returns the customer only when
+ * exactly one matches, so a short prefix can never pick the wrong person.
+ */
+export function findCustomerByShortId(
+  customers: Customer[],
+  shortId: string
+): Customer | null {
+  const needle = shortId.trim().toLowerCase();
+  if (!/^[0-9a-f]{4,}$/.test(needle)) return null;
+  const matches = customers.filter((c) =>
+    c.id.toLowerCase().startsWith(needle)
+  );
+  return matches.length === 1 ? matches[0] : null;
+}
+
+export type CustomerStats = {
+  orders: number;
+  pieces: number;
+  totalSpentNgN: number;
+  lastOrderAt: string | null;
+};
+
+/** Totals for one customer: orders, pieces, amount spent, last visit. */
+export async function getCustomerStats(
+  customerId: string
+): Promise<CustomerStats> {
+  const supabase = getSupabaseAdmin();
+  const empty: CustomerStats = {
+    orders: 0,
+    pieces: 0,
+    totalSpentNgN: 0,
+    lastOrderAt: null,
+  };
+  if (!supabase) return empty;
+  const { data: orders, error } = await supabase
+    .from("orders")
+    .select("id,total_ngn,created_at")
+    .eq("customer_id", customerId)
+    .order("created_at", { ascending: false });
+  if (error || !orders) {
+    if (error) console.error("getCustomerStats error", error.message);
+    return empty;
+  }
+  const orderIds = (orders as { id: string }[]).map((o) => o.id);
+  let pieces = 0;
+  if (orderIds.length > 0) {
+    const { data: items } = await supabase
+      .from("order_items")
+      .select("quantity")
+      .in("order_id", orderIds);
+    pieces = ((items ?? []) as { quantity: number }[]).reduce(
+      (sum, i) => sum + (i.quantity || 0),
+      0
+    );
+  }
+  return {
+    orders: orders.length,
+    pieces,
+    totalSpentNgN: (orders as { total_ngn: number }[]).reduce(
+      (sum, o) => sum + (o.total_ngn || 0),
+      0
+    ),
+    lastOrderAt:
+      orders.length > 0
+        ? (orders as { created_at: string }[])[0].created_at
+        : null,
+  };
+}
