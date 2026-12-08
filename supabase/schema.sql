@@ -104,6 +104,18 @@ create table if not exists public.login_attempts (
   locked_until timestamptz
 );
 
+-- Telegram bot conversation state. One row per chat, holding the
+-- in-progress order flow as JSON. Vercel runs the webhook on whichever
+-- serverless instance is warm, so state kept only in server memory
+-- randomly restarts a conversation from the beginning. Keeping it here
+-- lets any instance pick the flow up where the last one left it.
+create table if not exists public.bot_states (
+  chat_id text primary key,
+  state jsonb not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.bot_states enable row level security;
+
 -- Grants. Tables created in the SQL Editor do NOT get these by default,
 -- so without them the app sees empty tables even with RLS policies in
 -- place. The service role key bypasses RLS but still needs the grant.
@@ -112,6 +124,7 @@ grant select on public.price_list, public.orders, public.order_items,
 grant all on public.price_list, public.orders, public.order_items,
   public.customers to service_role;
 grant all on public.login_attempts to service_role;
+grant all on public.bot_states to service_role;
 
 -- Seed price list. PLACEHOLDER prices, edit them in the Prices page.
 insert into public.price_list (category, price_ngn) values

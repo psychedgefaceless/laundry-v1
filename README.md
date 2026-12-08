@@ -120,9 +120,11 @@ curl "https://api.telegram.org/bot<TOKEN>/setWebhook?url=<APP_URL>/api/telegram"
 3. Check it with `GET <APP_URL>/api/telegram`, which reports whether
    the bot is configured.
 
-Note: the bot keeps each conversation in server memory. If the server
-restarts mid-order, that one order has to be started again with
-`/newcustomer`. That is fine for v1 with one admin.
+Note: the bot keeps each conversation in Supabase (the bot_states
+table), so a flow survives server restarts and instance switches and
+picks up where it left off. Phone numbers are checked as they are
+typed: an 11-digit number starting with 0, or +234 plus 10 digits.
+A wrong number just asks again instead of starting over.
 
 ## Returning customers and photo compression
 

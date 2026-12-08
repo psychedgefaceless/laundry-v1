@@ -6,6 +6,7 @@ import {
   findCustomerByShortId,
   findCustomersByName,
   getOrderById,
+  getSupabaseAdmin,
   listCustomers,
   listPrices,
   type Customer,
@@ -54,6 +55,46 @@ type BotState = {
 };
 
 const states = new Map<string, BotState>();
+
+/**
+ * Conversation state survives Vercel instance switches: the in-memory
+ * Map is only a cache, Supabase is the source of truth. Vercel runs
+ * the webhook on whichever serverless instance is warm, so a flow
+ * that lives only in memory randomly restarts from the beginning
+ * (that is what happened to the Adegoke order on 2026-12-08: the
+ * phone reply landed on a fresh instance with no state). A middleware
+ * loads the state from the bot_states table before each update and
+ * saves it back after, so a conversation continues no matter which
+ * instance answers.
+ */
+async function loadStateFromDb(ctx: Context): Promise<void> {
+  const key = chatKey(ctx);
+  if (states.has(key)) return;
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  const { data } = await supabase
+    .from("bot_states")
+    .select("state")
+    .eq("chat_id", key)
+    .single();
+  if (data?.state) states.set(key, data.state as BotState);
+}
+
+async function persistState(ctx: Context): Promise<void> {
+  const key = chatKey(ctx);
+  const supabase = getSupabaseAdmin();
+  if (!supabase) return;
+  const state = states.get(key);
+  if (!state) {
+    await supabase.from("bot_states").delete().eq("chat_id", key);
+    return;
+  }
+  await supabase.from("bot_states").upsert({
+    chat_id: key,
+    state,
+    updated_at: new Date().toISOString(),
+  });
+}
 
 function chatKey(ctx: Context): string {
   return String(ctx.chat?.id ?? ctx.from?.id ?? "unknown");
@@ -242,6 +283,27 @@ export function createBot(): Telegraf | null {
 
   const bot = new Telegraf(token);
 
+  // Load the conversation from Supabase before each update and save it
+  // back after, so a flow survives Vercel instance switches and
+  // restarts. If saving fails the conversation still works on this
+  // instance; the error is logged, not shown to the admin.
+  bot.use(async (ctx, next) => {
+    try {
+      await loadStateFromDb(ctx);
+    } catch (err) {
+      console.error("bot state load error", err);
+    }
+    try {
+      await next();
+    } finally {
+      try {
+        await persistState(ctx);
+      } catch (err) {
+        console.error("bot state save error", err);
+      }
+    }
+  });
+
   bot.start(async (ctx) => {
     await ctx.reply(HELP_TEXT);
   });
@@ -379,7 +441,19 @@ export function createBot(): Telegraf | null {
           await ctx.reply("Please send the customer phone number.");
           return;
         }
-        state.phone = text;
+        // Nigerian numbers: 11 digits starting with 0, or +234 plus 10
+        // digits. A wrong number used to silently drop the conversation;
+        // now it asks again and stays on this step.
+        const digits = text.replace(/[\s()\-]/g, "");
+        const valid =
+          /^0\d{10}$/.test(digits) || /^\+234\d{10}$/.test(digits);
+        if (!valid) {
+          await ctx.reply(
+            "That phone number doesn't look right. Please send an 11-digit number, for example 08031234567."
+          );
+          return;
+        }
+        state.phone = digits;
         state.step = "email";
         await ctx.reply("What is the customer email? Reply skip if there is none.");
         return;
